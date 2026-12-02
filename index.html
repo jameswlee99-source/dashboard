@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="apple-mobile-web-app-title" content="Dashboard">
+<title>Dashboard</title>
+<style>
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { background: #10141a; color: #eef2f7; font-family: -apple-system, Helvetica, sans-serif; padding: 12px; }
+#banner { display: block; width: 100%; background: #243041; border: 0; border-radius: 10px; color: #eef2f7; font-size: 22px; padding: 12px; margin-bottom: 12px; text-align: center; }
+#banner.active { background: #b3261e; font-weight: bold; }
+.grid { display: grid; grid-template-columns: 1fr 1fr; grid-gap: 12px; }
+.card { background: #1b222d; border-radius: 10px; padding: 14px; min-width: 0; }
+h2 { font-size: 15px; color: #9fb0c6; margin-bottom: 8px; text-transform: uppercase; }
+#clock { font-size: 52px; font-weight: 200; }
+#date { color: #9fb0c6; margin-bottom: 10px; }
+#now { font-size: 28px; margin-bottom: 8px; }
+table { width: 100%; border-collapse: collapse; table-layout: fixed; text-align: center; }
+#forecast td { font-size: 13px; padding: 4px 1px; vertical-align: top; }
+#cal th { color: #9fb0c6; font-size: 12px; padding: 4px 0; }
+#cal td { height: 34px; font-size: 15px; border-radius: 6px; }
+#cal td.today { background: #2f6fed; }
+#cal td.sel { box-shadow: inset 0 0 0 2px #eef2f7; }
+#cal td.has { text-decoration: underline; color: #ffd166; font-weight: bold; }
+.head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+button { background: #2f6fed; color: #fff; border: 0; border-radius: 6px; font-size: 16px; padding: 8px 14px; }
+form { display: flex; margin-top: 8px; }
+input[type=text] { flex: 1; min-width: 0; font-size: 16px; padding: 8px; border-radius: 6px; border: 0; margin-right: 8px; -webkit-appearance: none; }
+ul { list-style: none; max-height: 190px; overflow: auto; -webkit-overflow-scrolling: touch; }
+li { display: flex; align-items: center; border-bottom: 1px solid #2c3645; padding: 8px 0; }
+li span { flex: 1; min-width: 0; word-wrap: break-word; }
+li.done span { text-decoration: line-through; color: #6d7b8f; }
+li button { background: #3a4659; padding: 4px 10px; margin-left: 8px; }
+@media (max-width: 700px) { .grid { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<button id="banner"></button>
+<div class="grid">
+  <div class="card">
+    <div id="clock"></div>
+    <div id="date"></div>
+    <h2 id="place"></h2>
+    <button id="setPlace">Set location</button>
+    <div id="now"></div>
+    <table id="forecast"></table>
+  </div>
+  <div class="card">
+    <div class="head"><button id="prev">&lsaquo;</button><h2 id="month"></h2><button id="next">&rsaquo;</button></div>
+    <table id="cal"></table>
+  </div>
+  <div class="card">
+    <h2>To do</h2>
+    <ul id="todos"></ul>
+    <form id="todoForm"><input type="text" id="todoInput" placeholder="New task"><button>Add</button></form>
+  </div>
+  <div class="card">
+    <h2 id="dayTitle"></h2>
+    <ul id="events"></ul>
+    <form id="eventForm"><input type="text" id="eventInput" placeholder="New event, e.g. 3pm Dentist"><button>Add</button></form>
+  </div>
+</div>
+<script>
+var DAYS = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+var MONTHS = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+function $(id) { return document.getElementById(id); }
+function load(key, fallback) {
+  try { var v = JSON.parse(localStorage.getItem(key)); return v === null ? fallback : v; }
+  catch (e) { return fallback; }
+}
+function save(key, value) { try { localStorage.setItem(key, JSON.stringify(value)); } catch (e) {} }
+function pad(n) { return n < 10 ? '0' + n : '' + n; }
+function dateKey(d) { return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
+function el(tag, text, cls) { var e = document.createElement(tag); if (text !== undefined) e.textContent = text; if (cls) e.className = cls; return e; }
+
+var todos = load('todos', []);
+var events = load('events', {});
+var selected = new Date();
+var view = new Date(selected.getFullYear(), selected.getMonth(), 1);
+var lastDay = dateKey(new Date());
+
+function tick() {
+  var d = new Date(), h = d.getHours() % 12 || 12;
+  $('clock').textContent = h + ':' + pad(d.getMinutes()) + (d.getHours() < 12 ? ' AM' : ' PM');
+  $('date').textContent = DAYS[d.getDay()] + ', ' + MONTHS[d.getMonth()] + ' ' + d.getDate();
+  if (dateKey(d) !== lastDay) {
+    lastDay = dateKey(d); selected = d; view = new Date(d.getFullYear(), d.getMonth(), 1);
+    drawCalendar(); drawEvents();
+  }
+}
+
+function drawCalendar() {
+  var t = $('cal'), y = view.getFullYear(), m = view.getMonth();
+  t.innerHTML = '';
+  $('month').textContent = MONTHS[m] + ' ' + y;
+  var head = t.insertRow();
+  DAYS.forEach(function (n) { head.appendChild(el('th', n)); });
+  var first = view.getDay(), count = new Date(y, m + 1, 0).getDate(), row;
+  for (var i = 0; i < first + count; i++) {
+    if (i % 7 === 0) row = t.insertRow();
+    var cell = row.insertCell();
+    if (i < first) continue;
+    var day = new Date(y, m, i - first + 1), k = dateKey(day), cls = [];
+    cell.textContent = day.getDate();
+    if (k === dateKey(new Date())) cls.push('today');
+    if (k === dateKey(selected)) cls.push('sel');
+    if (events[k] && events[k].length) cls.push('has');
+    cell.className = cls.join(' ');
+    cell.onclick = (function (picked) { return function () { selected = picked; drawCalendar(); drawEvents(); }; })(day);
+  }
+}
+
+function drawEvents() {
+  var k = dateKey(selected), list = $('events');
+  $('dayTitle').textContent = 'Events: ' + MONTHS[selected.getMonth()] + ' ' + selected.getDate();
+  list.innerHTML = '';
+  (events[k] || []).forEach(function (text, i) {
+    var li = el('li'), x = el('button', 'X');
+    li.appendChild(el('span', text));
+    x.onclick = function () {
+      events[k].splice(i, 1); if (!events[k].length) delete events[k];
+      save('events', events); drawCalendar(); drawEvents();
+    };
+    li.appendChild(x); list.appendChild(li);
+  });
+}
+
+function drawTodos() {
+  var list = $('todos'); list.innerHTML = '';
+  todos.forEach(function (item, i) {
+    var li = el('li', undefined, item.done ? 'done' : ''), s = el('span', item.text), x = el('button', 'X');
+    s.onclick = function () { item.done = !item.done; save('todos', todos); drawTodos(); };
+    x.onclick = function () { todos.splice(i, 1); save('todos', todos); drawTodos(); };
+    li.appendChild(s); li.appendChild(x); list.appendChild(li);
+  });
+}
+
+function drawBanner() {
+  var text = load('announcement', '');
+  $('banner').textContent = text || 'No announcements (tap to add one)';
+  $('banner').className = text ? 'active' : '';
+}
+
+function sky(code) {
+  if (code === 0) return 'Clear';
+  if (code <= 2) return 'Partly cloudy';
+  if (code === 3) return 'Cloudy';
+  if (code <= 48) return 'Fog';
+  if (code <= 67) return 'Rain';
+  if (code <= 77) return 'Snow';
+  if (code <= 82) return 'Showers';
+  if (code <= 86) return 'Snow showers';
+  return 'Storms';
+}
+
+function getWeather() {
+  var CONFIG = load('location', null);
+  if (!CONFIG) { $('now').textContent = 'Tap Set location for weather'; return; }
+  var url = 'https://api.open-meteo.com/v1/forecast?latitude=' + CONFIG.lat + '&longitude=' + CONFIG.lon +
+    '&current_weather=true&daily=weathercode,temperature_2m_max,temperature_2m_min,precipitation_probability_max' +
+    '&temperature_unit=fahrenheit&timezone=auto';
+  var x = new XMLHttpRequest();
+  x.open('GET', url); x.timeout = 15000;
+  x.onload = function () {
+    try {
+      var w = JSON.parse(x.responseText), d = w.daily, t = $('forecast');
+      $('now').textContent = Math.round(w.current_weather.temperature) + '\u00B0F  ' + sky(w.current_weather.weathercode);
+      t.innerHTML = '';
+      var row = t.insertRow();
+      for (var i = 0; i < 5; i++) {
+        var p = d.time[i].split('-'), day = new Date(+p[0], +p[1] - 1, +p[2]), c = row.insertCell();
+        c.appendChild(el('div', DAYS[day.getDay()]));
+        c.appendChild(el('div', sky(d.weathercode[i])));
+        c.appendChild(el('div', Math.round(d.temperature_2m_max[i]) + '\u00B0 / ' + Math.round(d.temperature_2m_min[i]) + '\u00B0'));
+        c.appendChild(el('div', 'Rain ' + (d.precipitation_probability_max[i] || 0) + '%'));
+      }
+      $('place').textContent = CONFIG.place;
+    } catch (e) { x.onerror(); }
+  };
+  x.onerror = x.ontimeout = function () { $('place').textContent = CONFIG.place + ' (weather not updating)'; };
+  x.send();
+}
+
+$('setPlace').onclick = function () {
+  var q = (prompt('City name (for example: Chicago)') || '').trim();
+  if (!q) return;
+  var x = new XMLHttpRequest();
+  x.open('GET', 'https://geocoding-api.open-meteo.com/v1/search?count=1&name=' + encodeURIComponent(q));
+  x.onload = function () {
+    try {
+      var c = JSON.parse(x.responseText).results[0];
+      save('location', { place: c.name + (c.admin1 ? ', ' + c.admin1 : ''), lat: c.latitude, lon: c.longitude });
+      $('now').textContent = 'Loading weather...'; $('forecast').innerHTML = ''; getWeather();
+    } catch (e) { alert('City not found. Try just the city name.'); }
+  };
+  x.onerror = function () { alert('Could not look up that city. Check the connection.'); };
+  x.send();
+};
+$('banner').onclick = function () {
+  var text = prompt('Announcement (leave blank to clear):', load('announcement', ''));
+  if (text !== null) { save('announcement', text.trim()); drawBanner(); }
+};
+$('prev').onclick = function () { view = new Date(view.getFullYear(), view.getMonth() - 1, 1); drawCalendar(); };
+$('next').onclick = function () { view = new Date(view.getFullYear(), view.getMonth() + 1, 1); drawCalendar(); };
+$('todoForm').onsubmit = function (e) {
+  e.preventDefault(); var v = $('todoInput').value.trim(); if (!v) return;
+  todos.push({ text: v, done: false }); save('todos', todos); $('todoInput').value = ''; drawTodos();
+};
+$('eventForm').onsubmit = function (e) {
+  e.preventDefault(); var v = $('eventInput').value.trim(); if (!v) return;
+  var k = dateKey(selected); (events[k] = events[k] || []).push(v);
+  save('events', events); $('eventInput').value = ''; drawCalendar(); drawEvents();
+};
+
+tick(); drawCalendar(); drawEvents(); drawTodos(); drawBanner(); getWeather();
+setInterval(tick, 1000);
+setInterval(getWeather, 15 * 60 * 1000);
+</script>
+</body>
+</html>
